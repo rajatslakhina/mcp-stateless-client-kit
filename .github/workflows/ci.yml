@@ -23,12 +23,31 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
       # The Linux job cannot see MCPStatelessClientUI at all: it is
-      # `#if canImport(SwiftUI)`-guarded, so it compiles to an empty module there.
-      # This job exists purely so that target is genuinely type-checked.
+      # `#if canImport(SwiftUI)`-guarded, so `import SwiftUI` does not resolve there and
+      # the target compiles to an empty module. This job is the only thing in the
+      # repository that actually type-checks it.
       - name: Build all targets against the iOS SDK
         run: |
-          xcodebuild -scheme MCPStatelessClient-Package \
+          # `set -o pipefail` is load-bearing, not hygiene. Without it the exit status of
+          # `xcodebuild | xcpretty` is xcpretty's, so a failed build reports success — and
+          # a job that cannot fail is worse than no job at all, because it looks like
+          # coverage while proving nothing.
+          set -o pipefail
+          xcodebuild build \
+            -scheme MCPStatelessClient-Package \
             -destination 'generic/platform=iOS Simulator' \
-            build | xcpretty || xcodebuild -scheme MCPStatelessClient-Package \
-            -destination 'generic/platform=iOS Simulator' build
+            2>&1 | tee xcodebuild.log | xcpretty
+
+      - name: Assert the SwiftUI target was actually compiled
+        run: |
+          # The second quiet failure mode: if MCPStatelessClientUI were dropped from the
+          # package or the scheme, the build above would still succeed and this job would
+          # still be green. Naming the target in the log is the difference between "the
+          # build passed" and "the thing this job exists to check was checked".
+          if ! grep -q "MCPStatelessClientUI" xcodebuild.log; then
+            echo "::error::MCPStatelessClientUI was not built — this job proves nothing"
+            exit 1
+          fi
+          echo "MCPStatelessClientUI compiled against the iOS SDK."
