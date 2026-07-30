@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    name: Build & test (Swift 6.2, Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: swift build
+      - name: Test
+        run: swift test
+
+  apple:
+    name: Build for iOS Simulator (type-checks the SwiftUI target)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      # The Linux job cannot see MCPStatelessClientUI at all: it is
+      # `#if canImport(SwiftUI)`-guarded, so it compiles to an empty module there.
+      # This job exists purely so that target is genuinely type-checked.
+      - name: Build all targets against the iOS SDK
+        run: |
+          xcodebuild -scheme MCPStatelessClient-Package \
+            -destination 'generic/platform=iOS Simulator' \
+            build | xcpretty || xcodebuild -scheme MCPStatelessClient-Package \
+            -destination 'generic/platform=iOS Simulator' build
