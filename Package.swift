@@ -5,10 +5,15 @@ let package = Package(
     name: "MCPStatelessClient",
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
-        // Pure Swift/Foundation protocol core. No UI, no app target — deliberately
-        // buildable and testable on any platform, including headless Linux CI.
+        // The only thing a real consumer needs. Pure Swift/Foundation protocol core: no
+        // UI, no fakes, no app target — buildable and testable on any platform, including
+        // headless Linux CI.
         .library(name: "MCPStatelessClient", targets: ["MCPStatelessClient"]),
-        // SwiftUI surface layered on top of the core. Apple platforms only.
+        // Fakes and demo orchestration. Deliberately a SEPARATE product so a simulated
+        // server and a token-minting test double never end up linked into a shipping app
+        // just because they were convenient to reach.
+        .library(name: "MCPStatelessClientHarness", targets: ["MCPStatelessClientHarness"]),
+        // The demo surface. Apple platforms only, and not a component library.
         .library(name: "MCPStatelessClientUI", targets: ["MCPStatelessClientUI"]),
     ],
     targets: [
@@ -17,13 +22,18 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .target(
-            name: "MCPStatelessClientUI",
+            name: "MCPStatelessClientHarness",
             dependencies: ["MCPStatelessClient"],
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .target(
+            name: "MCPStatelessClientUI",
+            dependencies: ["MCPStatelessClient", "MCPStatelessClientHarness"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
         .testTarget(
             name: "MCPStatelessClientTests",
-            dependencies: ["MCPStatelessClient"],
+            dependencies: ["MCPStatelessClient", "MCPStatelessClientHarness"],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
     ]
