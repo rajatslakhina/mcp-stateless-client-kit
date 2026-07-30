@@ -1,20 +1,38 @@
 import XCTest
 @testable import MCPStatelessClient
+@testable import MCPStatelessClientHarness
 
 final class TaskLifecycleTests: XCTestCase {
 
-    func testTransitionTableIsExhaustiveOverEveryStatePair() {
-        // Every pair is decided explicitly — no state can be added without a decision.
-        for from in MCPTaskState.allCases {
+    /// The machine has exactly two rules. Both are asserted here directly, because the
+    /// previous version of this file contained a test named
+    /// `testIllegalTransitionIsRejectedButStillAdvancesTheHighWater` that asserted nothing
+    /// about its own subject — it existed to cover a `rejectedIllegal` case that could not
+    /// be produced. Both the case and the test are gone.
+    func testEveryNonTerminalStateAcceptsEveryReachableNextState() {
+        for from in MCPTaskState.allCases where !from.isTerminal {
             for to in MCPTaskState.allCases {
-                let legal = MCPTaskLifecycle.isLegal(from: from, to: to)
-                if from.isTerminal {
-                    XCTAssertFalse(legal, "\(from) is terminal and must absorb \(to)")
-                } else if to == .inputRequired {
-                    XCTAssertTrue(legal)
+                var lifecycle = MCPTaskLifecycle(state: from)
+                let transition = lifecycle.apply(.init(state: to, sequence: 1))
+                if to.isTerminal {
+                    XCTAssertEqual(transition, .reachedTerminal(to))
                 } else {
-                    XCTAssertTrue(legal, "\(from) → \(to) should be legal")
+                    XCTAssertEqual(transition, .advanced(from: from, to: to))
                 }
+                XCTAssertEqual(lifecycle.state, to)
+            }
+        }
+    }
+
+    func testEveryTerminalStateAbsorbsEveryUpdate() {
+        for from in MCPTaskState.allCases where from.isTerminal {
+            for to in MCPTaskState.allCases {
+                var lifecycle = MCPTaskLifecycle(state: from)
+                XCTAssertEqual(
+                    lifecycle.apply(.init(state: to, sequence: 999)),
+                    .ignoredAfterTerminal(from)
+                )
+                XCTAssertEqual(lifecycle.state, from)
             }
         }
     }
@@ -59,15 +77,6 @@ final class TaskLifecycleTests: XCTestCase {
         _ = lifecycle.apply(.init(state: .completed, sequence: 1))
         XCTAssertEqual(lifecycle.apply(.init(state: .working, sequence: 99)), .ignoredAfterTerminal(.completed))
         XCTAssertEqual(lifecycle.state, .completed)
-    }
-
-    func testIllegalTransitionIsRejectedButStillAdvancesTheHighWater() {
-        var lifecycle = MCPTaskLifecycle(state: .completed)
-        // Reach an illegal case through a non-terminal start instead.
-        var live = MCPTaskLifecycle()
-        _ = live.apply(.init(state: .completed, sequence: 1))
-        XCTAssertEqual(live.state, .completed)
-        _ = lifecycle  // silence unused warning; the terminal case is covered above
     }
 
     // MARK: - Progress normalisation (crash-edge cases)

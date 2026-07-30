@@ -1,5 +1,6 @@
 import XCTest
 @testable import MCPStatelessClient
+@testable import MCPStatelessClientHarness
 
 private actor FlakyMinter: TokenMinter {
     private var generation: UInt64 = 0

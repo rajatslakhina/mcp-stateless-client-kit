@@ -1,5 +1,6 @@
 import XCTest
 @testable import MCPStatelessClient
+@testable import MCPStatelessClientHarness
 
 final class ExtensionNegotiationTests: XCTestCase {
 
@@ -57,9 +58,11 @@ final class ExtensionNegotiationTests: XCTestCase {
             policy: .lenient
         )
         XCTAssertFalse(report.isAgreed(.tasks))
-        XCTAssertEqual(report.declined.count, 1)
-        guard case .noOverlappingVersion(let client, let server) = report.declined[0].reason else {
-            return XCTFail("expected a version-overlap decline, got \(report.declined[0].reason)")
+        guard let decline = report.declined.first, report.declined.count == 1 else {
+            return XCTFail("expected exactly one decline, got \(report.declined.count)")
+        }
+        guard case .noOverlappingVersion(let client, let server) = decline.reason else {
+            return XCTFail("expected a version-overlap decline, got \(decline.reason)")
         }
         XCTAssertEqual(client, [v1])
         XCTAssertEqual(server, [v2])

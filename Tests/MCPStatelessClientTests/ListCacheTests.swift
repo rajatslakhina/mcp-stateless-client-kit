@@ -1,5 +1,6 @@
 import XCTest
 @testable import MCPStatelessClient
+@testable import MCPStatelessClientHarness
 
 final class ListCacheTests: XCTestCase {
 

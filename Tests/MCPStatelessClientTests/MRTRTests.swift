@@ -1,5 +1,6 @@
 import XCTest
 @testable import MCPStatelessClient
+@testable import MCPStatelessClientHarness
 
 final class MRTRTests: XCTestCase {
 
@@ -40,7 +41,11 @@ final class MRTRTests: XCTestCase {
         // sends only the newest round's answer, and over a stateless transport — where the
         // server kept no session to remember the earlier one — the exchange never ends.
         let payloads = await recorder.payloads
-        XCTAssertEqual(payloads.count, 3)
+        // Bounds-checked: a plain `payloads[0]` after a non-fatal assertion traps the whole
+        // runner instead of reporting one failed test.
+        guard payloads.count == 3 else {
+            return XCTFail("expected 3 recorded payloads, got \(payloads.count)")
+        }
         XCTAssertEqual(payloads[0].keys.sorted(), [])
         XCTAssertEqual(payloads[1].keys.sorted(), ["environment"])
         XCTAssertEqual(payloads[2].keys.sorted(), ["confirmation", "environment"])
@@ -55,29 +60,11 @@ final class MRTRTests: XCTestCase {
         XCTAssertEqual(value, .string("ok"))
     }
 
-    /// Invariant 1: a server that always answers `input_required` is an infinite loop
-    /// inside the client unless the loop is bounded.
-    func testEndlesslyDemandingServerHitsTheRoundCeiling() async {
-        let responder = ScriptedInputResponder(answers: [:])
-        let resolver = MRTRResolver(maxRounds: 4)
-        let counter = Counter()
-        do {
-            _ = try await resolver.resolve(responder: responder) { _ in
-                let n = await counter.increment()
-                return .inputRequired([MRTRInputRequest(key: "key-\(n)", prompt: "?")])
-            }
-            XCTFail("expected the round ceiling to fire")
-        } catch {
-            // The responder has no answers, so it stops on invariant 3 first — which is
-            // itself the correct, terminating behaviour. Either way it must not spin.
-            XCTAssertTrue(
-                error as? MCPClientError == .mrtrResponderDidNotProgress(outstanding: ["key-1"])
-                    || error as? MCPClientError == .mrtrRoundLimitExceeded(rounds: 4)
-            )
-            let observed = await counter.value
-            XCTAssertLessThanOrEqual(observed, 4)
-        }
-    }
+    /// Invariant 1 is covered by `testRoundCeilingFiresWhenTheResponderKeepsAnswering`
+    /// below. An earlier test here claimed to cover it with a responder that had no
+    /// answers — which always stops on invariant 3 at round one, so the ceiling it was
+    /// named for could never fire, and its assertion was a disjunction over two different
+    /// errors. It was deleted rather than renamed.
 
     func testRoundCeilingFiresWhenTheResponderKeepsAnswering() async {
         // An answering responder plus a server that keeps inventing new questions: only

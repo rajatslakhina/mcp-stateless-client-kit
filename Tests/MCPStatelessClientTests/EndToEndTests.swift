@@ -1,5 +1,6 @@
 import XCTest
 @testable import MCPStatelessClient
+@testable import MCPStatelessClientHarness
 
 /// End-to-end runs of the client against the simulated 2026-07-28 server.
 final class EndToEndTests: XCTestCase {
@@ -45,15 +46,38 @@ final class EndToEndTests: XCTestCase {
         XCTAssertEqual(handled, 3)
     }
 
-    func testRequestsAreSpreadAcrossInstancesWithNoSharedState() async throws {
-        let (client, server) = makeClient()
-        _ = try await client.discover()
-        _ = try await client.listTools()
-        _ = try await client.callTool(
-            name: "echo", arguments: [:], responder: ScriptedInputResponder(answers: [:])
+    /// The load-balancer property, asserted where it can actually fail: a *single task* is
+    /// started on one simulated instance and polled to completion across several others.
+    /// An earlier version of this test asserted only that more than one instance had been
+    /// used, which is true by arithmetic after two requests no matter what the client does.
+    func testOneTaskIsPolledToCompletionAcrossMultipleInstances() async throws {
+        let clock = VirtualMCPClock()
+        let (client, server) = makeClient(
+            scenario: .init(pollIntervalHintMilliseconds: 1, taskStepsToCompletion: 6),
+            clock: clock
         )
-        let instances = await server.instancesServed
-        XCTAssertGreaterThan(instances.count, 1, "a round-robin balancer must not break the client")
+        _ = try await client.discover()
+        let resolution = try await client.callTool(
+            name: "index-corpus", arguments: [:],
+            responder: ScriptedInputResponder(answers: [:])
+        )
+        guard case .task(let handle) = resolution.outcome else { return XCTFail("expected a task") }
+
+        let driver = await client.makeTaskDriver(
+            backoff: PollBackoffPolicy(base: .milliseconds(10), maximum: .milliseconds(50)),
+            budget: PollBudget(maxAttempts: 40, deadline: .seconds(60)),
+            generator: SeededRandomNumberGenerator(seed: 5)
+        )
+        let outcome = try await driver.drive(handle)
+        XCTAssertEqual(outcome.status.state, .completed)
+
+        let pollers = await server.instancesPollingTask[handle.id] ?? []
+        XCTAssertGreaterThanOrEqual(
+            pollers.count, 2,
+            "the task must survive being polled by instances that never saw it start"
+        )
+        let instanceLog = await server.instanceLog
+        XCTAssertEqual(Set(instanceLog).count, SimulatedMCPServer.instanceCount)
     }
 
     func testToolCatalogIsServedFromTheTTLCacheOnTheSecondCall() async throws {
@@ -201,13 +225,70 @@ final class EndToEndTests: XCTestCase {
         XCTAssertFalse(report.isAgreed(exotic), "we never offered it, so it is simply not ours")
     }
 
-    func testUnknownMethodSurfacesTheServersJSONRPCError() async {
+    // MARK: - Error paths
+    //
+    // These exist because an earlier test named
+    // `testUnknownMethodSurfacesTheServersJSONRPCError` asserted the opposite of its name —
+    // it checked that the call was refused *before* reaching the wire — leaving four
+    // `MCPClientError` cases with no coverage at all.
+
+    func testAJSONRPCErrorObjectFromTheServerSurfacesAsServerError() async throws {
         let (client, _) = makeClient()
+        _ = try await client.discover()
         do {
-            _ = try await client.cancelTask(MCPTaskHandle(id: "nope"))
-            XCTFail("expected extensionNotNegotiated before any wire call")
+            _ = try await client.callRawForTesting(method: "no/such/method")
+            XCTFail("expected a server error")
         } catch {
-            XCTAssertEqual(error as? MCPClientError, .extensionNotNegotiated("io.modelcontextprotocol/tasks"))
+            XCTAssertEqual(error as? MCPClientError, .serverError(code: -32601, message: "method not found: no/such/method"))
+        }
+    }
+
+    func testANonSuccessHTTPStatusSurfacesAsHTTPStatus() async {
+        // A persistent 401 with no refresher in front of it is a plain non-2xx response.
+        let (client, _) = makeClient(scenario: .init(unauthorizedRequestBudget: 5))
+        do {
+            _ = try await client.discover()
+            XCTFail("expected an HTTP status error")
+        } catch {
+            XCTAssertEqual(error as? MCPClientError, .httpStatus(401))
+        }
+    }
+
+    /// Under a stateless transport, responses come back from arbitrary instances — "the
+    /// reply I got is for the request I sent" is load-bearing, not a formality.
+    func testAMismatchedResponseIDIsRejected() async {
+        struct WrongIDTransport: MCPTransport {
+            func send(_ request: HTTPRequestEnvelope) async throws -> HTTPResponseEnvelope {
+                HTTPResponseEnvelope(
+                    status: 200,
+                    body: Data(#"{"jsonrpc":"2.0","id":9999,"result":{}}"#.utf8)
+                )
+            }
+        }
+        let client = MCPStatelessClient(transport: WrongIDTransport())
+        do {
+            _ = try await client.discover()
+            XCTFail("expected a response-id mismatch")
+        } catch {
+            XCTAssertEqual(error as? MCPClientError, .responseIDMismatch(sent: "1", received: "9999"))
+        }
+    }
+
+    func testAnUnparseableProtocolVersionFromTheServerIsRejected() async {
+        struct BadVersionTransport: MCPTransport {
+            func send(_ request: HTTPRequestEnvelope) async throws -> HTTPResponseEnvelope {
+                HTTPResponseEnvelope(
+                    status: 200,
+                    body: Data(#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"tomorrow"}}"#.utf8)
+                )
+            }
+        }
+        let client = MCPStatelessClient(transport: BadVersionTransport())
+        do {
+            _ = try await client.discover()
+            XCTFail("expected an unsupported protocol version")
+        } catch {
+            XCTAssertEqual(error as? MCPClientError, .unsupportedProtocolVersion("tomorrow"))
         }
     }
 
