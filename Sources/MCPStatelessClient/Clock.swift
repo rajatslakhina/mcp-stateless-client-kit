@@ -62,13 +62,24 @@ public final class VirtualMCPClock: MCPClock, @unchecked Sendable {
     }
 }
 
-public extension Duration {
+/// Deliberately `internal`. Adding members to a stdlib type from a library is a decision
+/// every consumer inherits whether they wanted it or not, and `Duration.milliseconds` as a
+/// *property* would sit one autocomplete away from `Duration.milliseconds(_:)` in every
+/// file that imports this package. These exist for this package's own arithmetic.
+extension Duration {
     var seconds: Double {
         Double(components.seconds) + Double(components.attoseconds) / 1e18
     }
 
+    /// Saturating rather than trapping: `Int(_:)` on a Double beyond `Int.max` is a crash,
+    /// and a duration large enough to overflow is a configuration bug, not a reason to
+    /// terminate the process.
     var milliseconds: Int {
-        Int((seconds * 1000).rounded())
+        let scaled = (seconds * 1000).rounded()
+        guard scaled.isFinite else { return .max }
+        if scaled >= Double(Int.max) { return .max }
+        if scaled <= Double(Int.min) { return .min }
+        return Int(scaled)
     }
 
     static func milliseconds(clampedFrom value: Int, into range: ClosedRange<Duration>) -> Duration {

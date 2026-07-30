@@ -46,7 +46,7 @@ public struct ExtensionIdentifier: Sendable, Hashable, Comparable, CustomStringC
     public static func < (lhs: Self, rhs: Self) -> Bool { lhs.description < rhs.description }
 
     // Extensions named in the 2026-07-28 release. Force-unwrapped because the literals are
-    // compile-time constants that `ExtensionIdentifierTests.testWellKnownIdentifiersParse`
+    // compile-time constants that `ExtensionNegotiationTests.testWellKnownIdentifiersParse`
     // proves parse — if a typo were ever introduced, that test fails before anyone ships.
     public static let tasks = ExtensionIdentifier("io.modelcontextprotocol/tasks")!
     public static let apps = ExtensionIdentifier("io.modelcontextprotocol/apps")!

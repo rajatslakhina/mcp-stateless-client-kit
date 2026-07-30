@@ -46,7 +46,10 @@ public struct PollBackoffPolicy: Sendable {
         guard ceiling > 0 else { return base }
         let fraction = Double(generator.next(upperBound: UInt64(10_000))) / 10_000
         let jittered = ceiling * fraction
-        return .milliseconds(max(1, Int(jittered * 1000)))
+        // Saturating rather than `Int(_:)`, which traps above `Int.max`. A caller can
+        // configure an absurd `maximum`, and a configuration mistake must not terminate
+        // the process.
+        return .milliseconds(clampedFrom: Duration.seconds(jittered).milliseconds, into: base...maximum)
     }
 }
 
@@ -72,6 +75,14 @@ public struct MCPTaskOutcome: Sendable {
     public let status: MCPTaskStatus
     public let attempts: Int
     public let transitions: [MCPTaskTransition]
+    /// The status behind each transition, positionally aligned with `transitions`.
+    ///
+    /// `MCPTaskTransition` deliberately carries only states, so the machine stays
+    /// comparable and exhaustively testable. But a caller rendering a progress bar needs
+    /// the *payload* of each accepted observation, not just its shape — without this, a
+    /// `ProgressView` can only snap from 0 to 1 and the intermediate progress the server
+    /// actually reported is thrown away.
+    public let observations: [MCPTaskStatus]
     public let cancelEmit: CancelEmitOutcome
 }
 
@@ -122,6 +133,7 @@ public actor MCPTaskDriver {
     public func drive(_ handle: MCPTaskHandle) async throws -> MCPTaskOutcome {
         var lifecycle = MCPTaskLifecycle()
         var transitions: [MCPTaskTransition] = []
+        var observations: [MCPTaskStatus] = []
         var attempts = 0
         let startedAt = clock.now
         let deadlineInstant = startedAt.addingTimeInterval(budget.deadline.seconds)
@@ -133,6 +145,7 @@ public actor MCPTaskDriver {
                     status: lifecycle.latest ?? MCPTaskStatus(state: .cancelled, sequence: lifecycle.highWaterSequence),
                     attempts: attempts,
                     transitions: transitions,
+                    observations: observations,
                     cancelEmit: emit
                 )
             }
@@ -141,11 +154,15 @@ public actor MCPTaskDriver {
             let status = try await poll(handle)
             let transition = lifecycle.apply(status)
             transitions.append(transition)
+            observations.append(status)
 
             if case .reachedTerminal(let terminal) = transition {
                 switch terminal {
                 case .completed:
-                    return MCPTaskOutcome(status: status, attempts: attempts, transitions: transitions, cancelEmit: .notAttempted)
+                    return MCPTaskOutcome(
+                        status: status, attempts: attempts, transitions: transitions,
+                        observations: observations, cancelEmit: .notAttempted
+                    )
                 case .failed:
                     throw MCPClientError.taskFailed(reason: status.failureReason ?? "unspecified")
                 case .cancelled:
@@ -169,6 +186,7 @@ public actor MCPTaskDriver {
                     status: lifecycle.latest ?? status,
                     attempts: attempts,
                     transitions: transitions,
+                    observations: observations,
                     cancelEmit: emit
                 )
             }

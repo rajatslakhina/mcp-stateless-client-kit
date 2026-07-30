@@ -2,11 +2,13 @@ import Foundation
 
 /// Construction and validation of the 2026-07-28 routing headers.
 ///
-/// The spec now requires `Mcp-Method` and `Mcp-Name` on every Streamable HTTP request so
-/// that "your gateway, rate limiter, or WAF can route and authorize on those headers
-/// instead of parsing JSON bodies."
+/// The 2026-07-28 revision requires `Mcp-Method` and `Mcp-Name` on every Streamable HTTP
+/// request. The release notes give two reasons: operationally, "your gateway, rate
+/// limiter, or WAF can route and *meter* on those headers instead of parsing JSON bodies"
+/// — and, in the summary bullet, that gateways "can route and *authorize* on headers
+/// directly."
 ///
-/// Read that sentence as a threat model and a duty falls out of it. If the gateway
+/// Read the second one as a threat model and a duty falls out of it. If the gateway
 /// authorizes on the header and the server executes the body, then any client that can
 /// emit `Mcp-Name: search` alongside `"name":"delete_everything"` has just walked an
 /// unauthorized call straight through the policy layer. The gateway is not being

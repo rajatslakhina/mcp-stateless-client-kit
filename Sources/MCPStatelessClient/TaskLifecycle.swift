@@ -74,8 +74,6 @@ public enum MCPTaskTransition: Sendable, Equatable {
     case reachedTerminal(MCPTaskState)
     /// An out-of-order or duplicate observation, correctly ignored.
     case ignoredStale(highWater: UInt64, received: UInt64)
-    /// A newer observation describing an illegal transition — reported, never applied.
-    case rejectedIllegal(from: MCPTaskState, to: MCPTaskState)
     /// Any observation arriving after a terminal state. Terminal states absorb.
     case ignoredAfterTerminal(MCPTaskState)
 }
@@ -96,20 +94,23 @@ public struct MCPTaskLifecycle: Sendable, Equatable {
         self.latest = nil
     }
 
-    /// The complete transition table. Written out rather than inferred so that adding a
-    /// state forces a decision here instead of quietly inheriting someone's default.
-    public static func isLegal(from: MCPTaskState, to: MCPTaskState) -> Bool {
-        switch from {
-        case .working:
-            return to == .working || to == .inputRequired || to.isTerminal
-        case .inputRequired:
-            // A task cannot go back to needing input once it is already waiting on it;
-            // it either resumes work or ends.
-            return to == .working || to.isTerminal || to == .inputRequired
-        case .completed, .failed, .cancelled:
-            return false
-        }
-    }
+    /// Two rules, and deliberately only two.
+    ///
+    /// An earlier draft carried a full `isLegal(from:to:)` transition table and a
+    /// `rejectedIllegal` outcome. It was deleted, because every entry in it returned
+    /// `true`: from a non-terminal state, *every* state this protocol defines is a
+    /// reachable next state, and the terminal cases were already handled one branch
+    /// earlier. A table whose every cell says yes is not a state machine, it is decoration
+    /// — and an unreachable enum case advertised in a README is worse than no case at all.
+    ///
+    /// What is left is what actually holds:
+    ///
+    /// 1. **Sequence orders, arrival does not.** Any observation at or below the
+    ///    high-water sequence is discarded. Over a stateless transport this is the
+    ///    expected case, not a defensive measure — consecutive polls are answered by
+    ///    different instances, so reordering is what load balancing *does*.
+    /// 2. **Terminal absorbs.** Once a task is completed, failed or cancelled, nothing
+    ///    moves it again, regardless of sequence.
 
     @discardableResult
     public mutating func apply(_ status: MCPTaskStatus) -> MCPTaskTransition {
@@ -118,13 +119,6 @@ public struct MCPTaskLifecycle: Sendable, Equatable {
         }
         guard status.sequence > highWaterSequence else {
             return .ignoredStale(highWater: highWaterSequence, received: status.sequence)
-        }
-        guard Self.isLegal(from: state, to: status.state) else {
-            // The sequence still advances: this observation *is* newer, we simply refuse
-            // its state. Not advancing would leave the client re-rejecting the same
-            // stale-looking snapshot forever.
-            highWaterSequence = status.sequence
-            return .rejectedIllegal(from: state, to: status.state)
         }
 
         let previous = state

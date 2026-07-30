@@ -211,17 +211,20 @@ public actor MCPStatelessClient {
     /// calling it otherwise is a typed error rather than a confusing 404 from the server.
     public func taskStatus(_ handle: MCPTaskHandle) async throws -> MCPTaskStatus {
         try requireTasksExtension()
+        // No routed name. `Mcp-Name` carries a *tool* name, and a gateway authorizing on
+        // it (this library's own argument, above) must not be handed an opaque task id
+        // where it expects one. Task methods route on `Mcp-Method` alone.
         let result = try await send(
             method: "tasks/get",
             params: ["taskId": .string(handle.id)],
-            routedName: handle.id
+            routedName: nil
         )
         return Self.decodeStatus(result)
     }
 
     public func cancelTask(_ handle: MCPTaskHandle) async throws {
         try requireTasksExtension()
-        _ = try await send(method: "tasks/cancel", params: ["taskId": .string(handle.id)], routedName: handle.id)
+        _ = try await send(method: "tasks/cancel", params: ["taskId": .string(handle.id)], routedName: nil)
     }
 
     private func requireTasksExtension() throws {
@@ -271,6 +274,13 @@ public actor MCPStatelessClient {
                 try await self.cancelTask(handle)
             }
         )
+    }
+
+    /// Issues an arbitrary method. `internal` and named for what it is: the only reason it
+    /// exists is so the JSON-RPC error path can be tested without a public escape hatch
+    /// that consumers would inevitably reach for.
+    func callRawForTesting(method: String) async throws -> JSONValue {
+        try await send(method: method, params: [:], routedName: nil)
     }
 
     // MARK: - Wire

@@ -96,8 +96,11 @@ public extension JSONValue {
         case .int(let value): return value
         // A JSON number may legitimately arrive as `3.0`. Accept it only when it is
         // exactly integral and inside `Int`'s range — `Int(exactly:)` returns nil for
-        // NaN, infinity and out-of-range values instead of trapping.
-        case .double(let value): return Int(exactly: value.rounded()) == nil ? nil : Int(value)
+        // NaN, infinity, out-of-range and fractional values instead of trapping or
+        // rounding. An earlier version rounded first, so `2.9` was silently accepted as
+        // `3`: a server sending a fractional sequence number or TTL got a plausible wrong
+        // value rather than a rejection.
+        case .double(let value): return Int(exactly: value)
         default: return nil
         }
     }

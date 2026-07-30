@@ -32,9 +32,9 @@ public struct MCPProtocolVersion: Sendable, Hashable, Comparable, CustomStringCo
     }
 
     /// The stateless-core revision this client implements.
-    public static let v2026_07_28 = MCPProtocolVersion("2026-07-28")!  // safe: literal validated by the tests below
+    public static let v2026_07_28 = MCPProtocolVersion("2026-07-28")!  // safe: `WireTests.testWellKnownProtocolVersionLiteralsParse` proves this literal parses
     /// The last stateful revision, retained only so a client can recognise and refuse it.
-    public static let v2025_11_25 = MCPProtocolVersion("2025-11-25")!  // safe: literal validated by the tests below
+    public static let v2025_11_25 = MCPProtocolVersion("2025-11-25")!  // safe: `WireTests.testWellKnownProtocolVersionLiteralsParse` proves this literal parses
 
     /// The revision at which `initialize`/`initialized` and `Mcp-Session-Id` were retired.
     /// Anything older speaks a fundamentally different lifecycle and is not merely "older".

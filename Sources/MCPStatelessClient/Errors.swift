@@ -38,7 +38,6 @@ public enum MCPClientError: Error, Sendable, Equatable {
     case taskPollBudgetExhausted(attempts: Int)
     case taskFailed(reason: String)
     case taskCancelled
-    case illegalTaskTransition(from: String, to: String)
 
     // Auth
     case issuerMismatch(expected: String, received: String)
